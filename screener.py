@@ -1,10 +1,11 @@
-import sys
 import html
+import sys
 from datetime import date
 
 import numpy as np
 
 import fetch_iv
+from price_targets import load_targets
 from save_snapshot import save_snapshot
 from yf_data import compute_ema50_rsi, fetch, fetch_earnings_info
 
@@ -29,11 +30,12 @@ def load_watchlist(path="watchlist.txt"):
         return [line.strip().upper() for line in f if line.strip()]
 
 
-def analyze_ticker(ticker):
+def analyze_ticker(ticker, targets=None):
     """Compute price/ATM IV/realized vol/earnings for one ticker. Returns dict or None.
 
     Returns None if the ticker has no price history.
     """
+    targets = targets or {}
     data = fetch(ticker)
     if data.empty:
         print(f"  skip {ticker}: no price data", file=sys.stderr)
@@ -75,6 +77,7 @@ def analyze_ticker(ticker):
         "expiry_used": expiry_used,
         "strike": strike,
         "earnings": earnings,
+        "target_below": targets.get(ticker),
     }
 
 
@@ -82,7 +85,7 @@ def flag_reasons(entry):
     """Return human-readable reasons a ticker is flagged, or an empty list."""
     reasons = []
 
-    ratio = entry["iv_hv_ratio"]
+    ratio = entry.get("iv_hv_ratio")
     if ratio is not None and ratio >= FLAG_IV_HV_MIN:
         reasons.append(f"IV/HV {ratio:.2f}x")
 
@@ -98,7 +101,7 @@ def flag_reasons(entry):
     ):
         reasons.append(f"close<EMA50 (${ema50:.2f}), RSI {rsi:.1f}")
 
-    days = entry["earnings"]["days_away"]
+    days = entry.get("earnings", {}).get("days_away")
     if days and days.endswith("d") and not days.endswith(" ago"):
         try:
             n = int(days[:-1])
@@ -106,6 +109,11 @@ def flag_reasons(entry):
             n = None
         if n is not None and 0 <= n <= FLAG_EARNINGS_DAYS:
             reasons.append(f"earnings in {days}")
+
+    target = _num(entry.get("target_below"))
+    price = _num(entry.get("price"))
+    if target is not None and price is not None and price <= target:
+        reasons.append(f"below PT ${target:.2f}")
 
     return reasons
 
@@ -189,12 +197,13 @@ def main():
         print("no tickers in watchlist.txt", file=sys.stderr)
         return 1
 
+    targets = load_targets()
     print(f"Scanning {len(tickers)} tickers...")
     entries = []
     snapshot = {}
     for ticker in tickers:
         print(f"  {ticker}...", flush=True)
-        entry = analyze_ticker(ticker)
+        entry = analyze_ticker(ticker, targets=targets)
         if entry is None:
             continue
         entries.append(entry)

@@ -9,6 +9,7 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
 from fetch_iv import compute_iv_hv_ratio, find_atm_iv, get_option_chain
+from price_targets import load_targets, remove_target, upsert_target
 from save_snapshot import save_snapshot
 from screener import flag_reasons
 from yf_data import compute_ema50_rsi, fetch, fetch_earnings_info
@@ -26,6 +27,7 @@ class TickerApp:
         self.canvas_widget = None
         self._sort_col = "iv_hv"
         self._sort_rev = True
+        self.targets = load_targets()
 
         self._build_ui()
         self._update_alert()
@@ -46,6 +48,15 @@ class TickerApp:
             top, text="Remove", command=self.remove_ticker
         ).pack(side=tk.LEFT, padx=(5, 0))
 
+        tk.Label(top, text="PT Below:").pack(side=tk.LEFT, padx=(20, 0))
+        self.pt_entry = tk.Entry(top, width=8)
+        self.pt_entry.pack(side=tk.LEFT, padx=(5, 5))
+        self.pt_entry.bind("<Return>", lambda e: self.set_price_target())
+        tk.Button(top, text="Set PT", command=self.set_price_target).pack(side=tk.LEFT)
+        tk.Button(
+            top, text="Clear PT", command=self.clear_price_target
+        ).pack(side=tk.LEFT, padx=(5, 0))
+
         self.status = tk.Label(top, text="", fg="gray")
         self.status.pack(side=tk.LEFT, padx=20)
 
@@ -59,7 +70,7 @@ class TickerApp:
         table_frame.pack(side=tk.TOP, fill=tk.X, padx=10, pady=(0, 5))
 
         cols = (
-            "ticker", "price", "earnings_date", "days_away",
+            "ticker", "price", "target", "earnings_date", "days_away",
             "atm_iv", "iv_hv", "hist_vol", "rsi", "high_52w",
             "eps_est", "rev_est", "expiry",
         )
@@ -67,6 +78,7 @@ class TickerApp:
 
         self.tree.heading("ticker", text="Ticker")
         self.tree.heading("price", text="Price")
+        self.tree.heading("target", text="PT Below")
         self.tree.heading("earnings_date", text="Next Earnings")
         self.tree.heading("days_away", text="Days Away")
         self.tree.heading("atm_iv", text="ATM IV")
@@ -78,18 +90,19 @@ class TickerApp:
         self.tree.heading("rev_est", text="Rev Est")
         self.tree.heading("expiry", text="Expiry")
 
-        self.tree.column("ticker", width=70, anchor=tk.CENTER)
-        self.tree.column("price", width=80, anchor=tk.CENTER)
+        self.tree.column("ticker", width=65, anchor=tk.CENTER)
+        self.tree.column("price", width=75, anchor=tk.CENTER)
+        self.tree.column("target", width=75, anchor=tk.CENTER)
         self.tree.column("earnings_date", width=100, anchor=tk.CENTER)
-        self.tree.column("days_away", width=70, anchor=tk.CENTER)
-        self.tree.column("atm_iv", width=80, anchor=tk.CENTER)
-        self.tree.column("iv_hv", width=70, anchor=tk.CENTER)
-        self.tree.column("hist_vol", width=80, anchor=tk.CENTER)
+        self.tree.column("days_away", width=65, anchor=tk.CENTER)
+        self.tree.column("atm_iv", width=75, anchor=tk.CENTER)
+        self.tree.column("iv_hv", width=65, anchor=tk.CENTER)
+        self.tree.column("hist_vol", width=75, anchor=tk.CENTER)
         self.tree.column("rsi", width=50, anchor=tk.CENTER)
-        self.tree.column("high_52w", width=80, anchor=tk.CENTER)
-        self.tree.column("eps_est", width=80, anchor=tk.CENTER)
-        self.tree.column("rev_est", width=100, anchor=tk.CENTER)
-        self.tree.column("expiry", width=100, anchor=tk.CENTER)
+        self.tree.column("high_52w", width=75, anchor=tk.CENTER)
+        self.tree.column("eps_est", width=75, anchor=tk.CENTER)
+        self.tree.column("rev_est", width=90, anchor=tk.CENTER)
+        self.tree.column("expiry", width=95, anchor=tk.CENTER)
 
         self.tree.pack(fill=tk.X)
         self.tree.bind("<<TreeviewSelect>>", self._on_table_select)
@@ -163,6 +176,7 @@ class TickerApp:
         iv_hv_ratio = compute_iv_hv_ratio(atm_iv, hist_vol)
 
         self.ticker_data[ticker] = {
+            "ticker": ticker,
             "data": data,
             "earnings": earnings,
             "price": price,
@@ -174,6 +188,7 @@ class TickerApp:
             "iv_hv_ratio": iv_hv_ratio,
             "expiry_used": expiry_used,
             "strike": strike,
+            "target_below": self.targets.get(ticker),
         }
 
         self.ticker_listbox.insert(tk.END, ticker)
@@ -213,6 +228,10 @@ class TickerApp:
                 self.ticker_listbox.selection_clear(0, tk.END)
                 self.ticker_listbox.selection_set(i)
                 break
+        target = self.targets.get(ticker)
+        self.pt_entry.delete(0, tk.END)
+        if target is not None:
+            self.pt_entry.insert(0, f"{target:g}")
         self._show_chart(ticker)
 
     def _on_listbox_select(self, event):
@@ -253,6 +272,8 @@ class TickerApp:
         ratio = entry.get("iv_hv_ratio")
         ratio_str = f"{ratio:.2f}x" if ratio is not None else "N/A"
         amp = chr(38)
+        target = entry.get("target_below")
+        target_str = f"${target:.2f}" if target is not None else "N/A"
         lines = [
             f"{ticker} \u2014 Daily Close (1Y)",
             f"Next Earnings: {earnings['earnings_date']} ({earnings['days_away']})",
@@ -263,7 +284,8 @@ class TickerApp:
             f"ATM IV: {atm_iv_str}  "
                 + amp + f"  IV/HV Ratio: {ratio_str}",
             f"EMA50: ${ema50.iloc[-1]:.2f}  "
-                + amp + f"  RSI(14): {rsi_str}",
+                + amp + f"  RSI(14): {rsi_str}  "
+                + amp + f"  PT Below: {target_str}",
         ]
         self.info_label.config(text="\n".join(lines))
 
@@ -310,6 +332,9 @@ class TickerApp:
             ticker, e = item
             if col == "ticker":
                 return ticker.lower()
+            if col == "target":
+                t = e.get("target_below")
+                return t if t is not None else -1
             if col == "iv_hv":
                 r = e.get("iv_hv_ratio")
                 return r if r is not None else -1
@@ -318,7 +343,8 @@ class TickerApp:
             if col == "hist_vol":
                 return e["hist_vol"] if not np.isnan(e["hist_vol"]) else -1
             if col == "days_away":
-                return e["earnings"]["days_away"] if e["earnings"]["days_away"] is not None else 9999
+                days = e["earnings"]["days_away"]
+                return days if days is not None else 9999
             return ticker.lower()
 
         items.sort(key=sort_key, reverse=rev)
@@ -326,6 +352,8 @@ class TickerApp:
         for ticker, e in items:
             earnings = e["earnings"]
             price_str = f"${e['price']:.2f}" if e["price"] is not None else "N/A"
+            target = e.get("target_below")
+            target_str = f"${target:.2f}" if target is not None else "N/A"
             atm_iv_str = f"{e['atm_iv']:.1%}" if e["atm_iv"] is not None else "N/A"
             hv = e["hist_vol"]
             hist_vol_str = f"{hv:.1%}" if not np.isnan(hv) else "N/A"
@@ -338,6 +366,7 @@ class TickerApp:
             self.tree.insert("", tk.END, values=(
                 ticker,
                 price_str,
+                target_str,
                 earnings["earnings_date"],
                 earnings["days_away"],
                 atm_iv_str,
@@ -350,6 +379,43 @@ class TickerApp:
                 expiry_str,
             ))
 
+
+    def set_price_target(self):
+        ticker = self.selected_ticker or self.entry.get().strip().upper()
+        if not ticker:
+            messagebox.showwarning("Input", "Select a ticker to set a price target")
+            return
+        raw = self.pt_entry.get().strip().lstrip("$")
+        try:
+            target = float(raw)
+        except ValueError:
+            messagebox.showerror("Input", f"Invalid price target: {raw!r}")
+            return
+        if target <= 0:
+            messagebox.showerror("Input", "Price target must be > 0")
+            return
+        self.targets = upsert_target(ticker, target)
+        if ticker in self.ticker_data:
+            self.ticker_data[ticker]["target_below"] = target
+        self._update_earnings_table()
+        self._update_alert()
+        if ticker in self.ticker_data:
+            self._show_chart(ticker)
+        self.status.config(text=f"Set {ticker} PT below ${target:.2f}")
+
+    def clear_price_target(self):
+        ticker = self.selected_ticker or self.entry.get().strip().upper()
+        if not ticker:
+            return
+        self.targets = remove_target(ticker)
+        if ticker in self.ticker_data:
+            self.ticker_data[ticker]["target_below"] = None
+        self.pt_entry.delete(0, tk.END)
+        self._update_earnings_table()
+        self._update_alert()
+        if ticker in self.ticker_data:
+            self._show_chart(ticker)
+        self.status.config(text=f"Cleared {ticker} PT")
 
     def _update_alert(self):
         flagged = []
