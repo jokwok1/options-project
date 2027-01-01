@@ -119,8 +119,8 @@ def flag_reasons(entry):
 
 
 NAMES = ["Ticker", "Price", "Earnings", "Days", "ATM IV", "IV/HV",
-         "HistVol", "52WHigh", "EMA", "RSI"]
-WIDTHS = [6, 7, 10, 4, 7, 7, 8, 8, 7, 5]
+         "HistVol", "PT", "EMA", "RSI"]
+WIDTHS = [6, 7, 10, 4, 7, 7, 8, 7, 7, 5]
 
 
 def _fmt_table(rows):
@@ -163,11 +163,16 @@ def format_message(entries):
             if _num(entry["iv_hv_ratio"])
             else "\u2014"
         )
+        target = (
+            f"${entry['target_below']:.2f}"
+            if _num(entry.get("target_below"))
+            else "\u2014"
+        )
         ema = f"${entry['ema50']:.2f}" if _num(entry.get("ema50")) else "\u2014"
         rsi = f"{entry['rsi']:.1f}" if _num(entry.get("rsi")) else "\u2014"
         row = (
             ticker, price, str(e["earnings_date"]), e["days_away"],
-            atm_iv, ratio, hist_vol, e["high_52w"], ema, rsi,
+            atm_iv, ratio, hist_vol, target, ema, rsi,
         )
         if flagged:
             row = (f"<b>{ticker:<{WIDTHS[0]}}</b>",) + row[1:]

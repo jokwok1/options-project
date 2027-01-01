@@ -39,6 +39,19 @@ def get_updates(token, offset=None, timeout=POLL_TIMEOUT):
         return json.loads(resp.read())
 
 
+def set_commands(token):
+    url = f"https://api.telegram.org/bot{token}/setMyCommands"
+    commands = [
+        {"command": "pt", "description": "Set/show PT: /pt TICKER PRICE"},
+        {"command": "ptlist", "description": "List all price targets"},
+        {"command": "ptclear", "description": "Clear PT: /ptclear TICKER"},
+    ]
+    data = urllib.parse.urlencode({"commands": json.dumps(commands)}).encode()
+    req = urllib.request.Request(url, data=data)
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read())
+
+
 def handle_command(text, targets_path="price_targets.csv"):
     """Handle a bot command and return (reply_text, updated)."""
     parts = text.strip().split()
@@ -93,6 +106,15 @@ def main():
     if not token:
         print("TELEGRAM_BOT_TOKEN not set", file=sys.stderr)
         return 1
+
+    try:
+        result = set_commands(token)
+        if result.get("ok"):
+            print("Telegram commands registered")
+        else:
+            print(f"command registration warning: {result}", file=sys.stderr)
+    except Exception as e:
+        print(f"command registration warning: {e}", file=sys.stderr)
 
     print("Price-target bot polling... (Ctrl+C to stop)")
     offset = None
